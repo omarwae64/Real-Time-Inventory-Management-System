@@ -353,23 +353,17 @@ def runDotnet(String dotnetArgs) {
             VOL_ARG="-v \${WORKSPACE}:\${WORKSPACE}"
         fi
 
-        mkdir -p "\${WORKSPACE}/.dotnet" "\${WORKSPACE}/.nuget/packages" "\${WORKSPACE}/.tmp" "\${WORKSPACE}/.local/share" "\${WORKSPACE}/.config"
+        HOST_UID="\$(id -u)"
+        HOST_GID="\$(id -g)"
 
         docker run --rm \\
             \${VOL_ARG} \\
-            -v /etc/passwd:/etc/passwd:ro \\
-            -u "\$(id -u):\$(id -g)" \\
             -w "\${WORKSPACE}" \\
-            -e HOME="\${WORKSPACE}" \\
-            -e TMPDIR="\${WORKSPACE}/.tmp" \\
-            -e XDG_DATA_HOME="\${WORKSPACE}/.local/share" \\
-            -e XDG_CONFIG_HOME="\${WORKSPACE}/.config" \\
-            -e DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1 \\
             -e DOTNET_CLI_TELEMETRY_OPTOUT=1 \\
             -e DOTNET_NOLOGO=1 \\
             -e DOTNET_CLI_HOME="\${WORKSPACE}/.dotnet" \\
             -e NUGET_PACKAGES="\${WORKSPACE}/.nuget/packages" \\
             "\${DOTNET_IMG}" \\
-            dotnet ${dotnetArgs}
+            sh -c "dotnet ${dotnetArgs}; rc=\\\$?; chown -R \${HOST_UID}:\${HOST_GID} '\${WORKSPACE}' || true; exit \\\$rc"
     """
 }
