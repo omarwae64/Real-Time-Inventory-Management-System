@@ -353,11 +353,17 @@ def runDotnet(String dotnetArgs) {
             VOL_ARG="-v \${WORKSPACE}:\${WORKSPACE}"
         fi
 
+        mkdir -p "\${WORKSPACE}/.dotnet" "\${WORKSPACE}/.nuget/packages" "\${WORKSPACE}/.tmp" "\${WORKSPACE}/.local/share" "\${WORKSPACE}/.config"
+
         docker run --rm \\
             \${VOL_ARG} \\
             -u "\$(id -u):\$(id -g)" \\
             -w "\${WORKSPACE}" \\
             -e HOME="\${WORKSPACE}" \\
+            -e TMPDIR="\${WORKSPACE}/.tmp" \\
+            -e XDG_DATA_HOME="\${WORKSPACE}/.local/share" \\
+            -e XDG_CONFIG_HOME="\${WORKSPACE}/.config" \\
+            -e DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1 \\
             -e DOTNET_CLI_TELEMETRY_OPTOUT=1 \\
             -e DOTNET_NOLOGO=1 \\
             -e DOTNET_CLI_HOME="\${WORKSPACE}/.dotnet" \\
