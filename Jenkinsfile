@@ -156,6 +156,10 @@ pipeline {
                 )]) {
                     sh '''
                         set -eu
+                        if [ "$DOCKERHUB_USERNAME" = "inventorylocal" ]; then
+                            echo "Using local k3s image mode (inventorylocal); skipping Docker Hub push."
+                            exit 0
+                        fi
                         echo "$DOCKERHUB_PASSWORD" | docker login -u "$DOCKERHUB_USERNAME" --password-stdin
 
                         export DOCKERHUB_USERNAME="${DOCKERHUB_USERNAME}"
@@ -191,7 +195,6 @@ pipeline {
                     expression { return params.DEPLOY_TARGET in ['dev', 'dev-and-prod'] }
                     allOf {
                         expression { return (params.DEPLOY_TARGET ?: 'auto') == 'auto' }
-                        environment name: 'IS_MAIN_BRANCH', value: 'true'
                         environment name: 'HAS_ANSIBLE', value: 'true'
                     }
                 }
@@ -200,13 +203,34 @@ pipeline {
                 timeout(time: 20, unit: 'MINUTES')
             }
             steps {
-                withCredentials([file(credentialsId: 'ansible-vault-pass', variable: 'VAULT_PASS_FILE')]) {
+                withCredentials([
+                    usernamePassword(
+                        credentialsId: env.DOCKERHUB_CREDENTIALS_ID,
+                        usernameVariable: 'DOCKERHUB_USERNAME',
+                        passwordVariable: 'DOCKERHUB_PASSWORD'
+                    ),
+                    file(credentialsId: 'ansible-vault-pass', variable: 'VAULT_PASS_FILE')
+                ]) {
                     dir('infra/ansible') {
                         sh '''
+                            set -eu
+                            if [ "$DOCKERHUB_USERNAME" = "inventorylocal" ]; then
+                                echo "Importing freshly built images into dev k3s containerd..."
+                                docker save \
+                                    "docker.io/inventorylocal/inventory-product-api:${IMAGE_TAG}" \
+                                    "docker.io/inventorylocal/inventory-identity-api:${IMAGE_TAG}" \
+                                    "docker.io/inventorylocal/inventory-inventory-api:${IMAGE_TAG}" \
+                                    "docker.io/inventorylocal/inventory-alert-api:${IMAGE_TAG}" \
+                                    "docker.io/inventorylocal/inventory-reporting-api:${IMAGE_TAG}" \
+                                    "docker.io/inventorylocal/inventory-console:${IMAGE_TAG}" \
+                                  | sudo /usr/local/bin/k3s ctr -n k8s.io images import -
+                            fi
+
                             ansible-playbook deploy.yml \
                                 --limit dev \
                                 --connection local \
                                 --vault-password-file "$VAULT_PASS_FILE" \
+                                -e dockerhub_username="$DOCKERHUB_USERNAME" \
                                 -e image_tag="$IMAGE_TAG"
                         '''
                     }
@@ -255,6 +279,11 @@ pipeline {
             }
             steps {
                 withCredentials([
+                    usernamePassword(
+                        credentialsId: env.DOCKERHUB_CREDENTIALS_ID,
+                        usernameVariable: 'DOCKERHUB_USERNAME',
+                        passwordVariable: 'DOCKERHUB_PASSWORD'
+                    ),
                     file(credentialsId: 'ansible-vault-pass', variable: 'VAULT_PASS_FILE'),
                     sshUserPrivateKey(
                         credentialsId: 'prod-ssh-key',
@@ -264,12 +293,29 @@ pipeline {
                 ]) {
                     dir('infra/ansible') {
                         sh '''
+                            set -eu
+                            if [ "$DOCKERHUB_USERNAME" = "inventorylocal" ]; then
+                                PROD_IP=$(awk '/^prod-ec2/{for(i=1;i<=NF;i++) if($i~/^private_ip=/) {sub(/^private_ip=/,"",$i); print $i}}' inventory/hosts.ini)
+                                echo "Streaming freshly built images to prod ($PROD_IP) k3s containerd..."
+                                docker save \
+                                    "docker.io/inventorylocal/inventory-product-api:${IMAGE_TAG}" \
+                                    "docker.io/inventorylocal/inventory-identity-api:${IMAGE_TAG}" \
+                                    "docker.io/inventorylocal/inventory-inventory-api:${IMAGE_TAG}" \
+                                    "docker.io/inventorylocal/inventory-alert-api:${IMAGE_TAG}" \
+                                    "docker.io/inventorylocal/inventory-reporting-api:${IMAGE_TAG}" \
+                                    "docker.io/inventorylocal/inventory-console:${IMAGE_TAG}" \
+                                  | gzip -1 \
+                                  | ssh -o StrictHostKeyChecking=accept-new -i "$SSH_KEY" "$SSH_USER@$PROD_IP" \
+                                      "gunzip -c | sudo /usr/local/bin/k3s ctr -n k8s.io images import -"
+                            fi
+
                             ansible-playbook deploy.yml \
                                 --limit prod \
                                 --user "$SSH_USER" \
                                 --private-key "$SSH_KEY" \
                                 --vault-password-file "$VAULT_PASS_FILE" \
                                 -e 'ansible_host={{ private_ip }}' \
+                                -e dockerhub_username="$DOCKERHUB_USERNAME" \
                                 -e image_tag="$IMAGE_TAG"
                         '''
                     }
