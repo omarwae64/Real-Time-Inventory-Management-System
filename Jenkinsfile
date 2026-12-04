@@ -357,6 +357,7 @@ def runDotnet(String dotnetArgs) {
 
         docker run --rm \\
             \${VOL_ARG} \\
+            -v /etc/passwd:/etc/passwd:ro \\
             -u "\$(id -u):\$(id -g)" \\
             -w "\${WORKSPACE}" \\
             -e HOME="\${WORKSPACE}" \\
