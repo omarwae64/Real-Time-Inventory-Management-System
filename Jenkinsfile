@@ -85,7 +85,7 @@ pipeline {
                 stage('Restore') {
                     steps {
                         script {
-                            runDotnet("restore \"${env.SOLUTION}\"")
+                            runDotnet("restore \"${env.SOLUTION}\" --disable-parallel")
                         }
                     }
                 }
@@ -93,7 +93,7 @@ pipeline {
                 stage('Build') {
                     steps {
                         script {
-                            runDotnet("build \"${env.SOLUTION}\" --configuration Release --no-restore")
+                            runDotnet("build \"${env.SOLUTION}\" --configuration Release --no-restore -m:1")
                         }
                     }
                 }
@@ -101,7 +101,7 @@ pipeline {
                 stage('Test') {
                     steps {
                         script {
-                            runDotnet("test \"${env.SOLUTION}\" --configuration Release --no-build --logger \"trx;LogFilePrefix=results\" --results-directory TestResults")
+                            runDotnet("test \"${env.SOLUTION}\" --configuration Release --no-build -m:1 --logger \"trx;LogFilePrefix=results\" --results-directory TestResults")
                         }
                     }
                     post {
@@ -114,7 +114,7 @@ pipeline {
         }
 
         // ----------------------------------------------------------------------
-        // STAGE 3: Build all 6 application Docker images
+        // STAGE 3: Build all 6 application Docker images (sequential to fit 4 GB t3.medium RAM)
         // ----------------------------------------------------------------------
         stage('Docker Build') {
             options {
@@ -127,9 +127,13 @@ pipeline {
                     passwordVariable: 'DOCKERHUB_PASSWORD'
                 )]) {
                     sh '''
+                        set -eu
                         export DOCKERHUB_USERNAME="${DOCKERHUB_USERNAME}"
                         export IMAGE_TAG="${IMAGE_TAG}"
-                        docker compose -f docker-compose.yml build --pull
+                        for svc in product-api identity-api inventory-api alert-api reporting-api console; do
+                            echo ">>> Building Docker image for $svc ($IMAGE_TAG)..."
+                            docker compose -f docker-compose.yml build "$svc"
+                        done
                     '''
                 }
             }
